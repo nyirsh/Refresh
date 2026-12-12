@@ -12,6 +12,7 @@ using Refresh.Core.Configuration;
 using Refresh.Core.RateLimits.EndpointRateLimiting;
 using Refresh.Core.Types.Data;
 using Refresh.Database;
+using Refresh.Database.Models.Authentication;
 using Refresh.Database.Models.Levels;
 using Refresh.Database.Models.Users;
 using Refresh.Interfaces.Game.Types.Challenges.Lbp3;
@@ -74,9 +75,17 @@ public class MetadataEndpoints : EndpointGroup
     [GameEndpoint("network_settings.nws")]
     [MinimumRole(GameUserRole.Restricted)]
     [EndpointRateLimit(EndpointBucketId.GameGetGameConfig)]
-    public string NetworkSettings(RequestContext context, GameServerConfig config)
+    public string NetworkSettings(RequestContext context, GameServerConfig config, Token token)
     {
         string? networkSettings = NetworkSettingsFile.Value;
+
+        // LittleBigPlanet Vita (via Patchwork) resolves CDNHostName/TelemetryServer as a raw DNS
+        // hostname, not a URL, so a full "https://host/lbp" value never resolves (confirmed against
+        // multiple stock Refresh instances). Send Vita clients the bare host; every other platform
+        // keeps the full configured URL.
+        string configStorageUrl = token.TokenGame == TokenGame.LittleBigPlanetVita
+            ? GetBareHost(config.GameConfigStorageUrl)
+            : config.GameConfigStorageUrl;
 
         // EnableHackChecks being false fixes the "There was a problem with the level you were playing on that forced a return to your Pod." error that LBP3 tends to show in the pod.
         // AlexDB
@@ -94,8 +103,8 @@ public class MetadataEndpoints : EndpointGroup
                             AllowModeratedLevels false
                             AllowModeratedPoppetItems false
                             ShowLevelBoos true
-                            CDNHostName {config.GameConfigStorageUrl}
-                            TelemetryServer {config.GameConfigStorageUrl}
+                            CDNHostName {configStorageUrl}
+                            TelemetryServer {configStorageUrl}
                             OverheatingThresholdDisallowMidgameJoin 2.0
                             EnableCommunityDecorations true
                             EnablePlayedFilter true
@@ -107,6 +116,29 @@ public class MetadataEndpoints : EndpointGroup
                             """;
         
         return networkSettings;
+    }
+
+    /// <summary>
+    /// Reduces a configured URL such as "https://lbp.example.com/lbp" to its bare host
+    /// ("lbp.example.com"). LBP Vita treats the CDNHostName/TelemetryServer value as a DNS
+    /// hostname, so the scheme and path must be stripped.
+    /// </summary>
+    private static string GetBareHost(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) && !string.IsNullOrEmpty(uri.Host))
+            return uri.Host;
+
+        // Fallback for values Uri can't parse: strip any scheme, then cut at the first slash.
+        string host = url;
+        int schemeIndex = host.IndexOf("://", StringComparison.Ordinal);
+        if (schemeIndex >= 0)
+            host = host[(schemeIndex + 3)..];
+
+        int slashIndex = host.IndexOf('/');
+        if (slashIndex >= 0)
+            host = host[..slashIndex];
+
+        return host;
     }
     
     private static readonly Lazy<string?> TelemetryConfigFile
