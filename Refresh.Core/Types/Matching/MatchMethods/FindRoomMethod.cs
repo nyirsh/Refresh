@@ -57,10 +57,16 @@ public class FindRoomMethod : IMatchMethod
             }
         }
         
-        // If we are on vita and the game specified more than one level ID, then its trying to do dive in only to players in a certain category of levels
-        // This is not how most people expect dive in to work, so let's pretend that the game didn't specify any level IDs whatsoever, so they will get matched with all players
-        if (dataContext.Game == TokenGame.LittleBigPlanetVita && userLevelIds.Count > 1)
+        // A Vita client sends level IDs even for a plain "dive in", where the player wants to be dropped in with anyone
+        // rather than filtered to those levels (otherwise it never matches, for example, someone sitting in their pod).
+        // The game tells us which it means through RoomState: DivingIn is a broad dive in, while Loading means it is
+        // loading a specific level and the level filter should be respected. So on Vita, drop the level filter for a dive in.
+        // (Slot count is not a usable signal here: a dive in sends one or two level IDs interchangeably.)
+        if (dataContext.Game == TokenGame.LittleBigPlanetVita && body.RoomState == RoomState.DivingIn)
+        {
             userLevelIds = [];
+            developerLevelIds = [];
+        }
         
         //TODO: Add user option to filter rooms by language
 
