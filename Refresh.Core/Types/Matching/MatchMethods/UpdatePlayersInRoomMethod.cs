@@ -16,20 +16,23 @@ public class UpdatePlayersInRoomMethod : IMatchMethod
         NatType natType = body.NatType == null ? NatType.Open : body.NatType[0];
         GameRoom room = dataContext.Match.GetOrCreateRoomByPlayer(dataContext.User!, dataContext.Platform, dataContext.Game, natType, body.PassedNoJoinPoint);
 
-        // The reported players are the full membership of the sender's room. If the sender's current room also holds
-        // players they did NOT report, the sender has split away from them (e.g. left a shared session), so move the
-        // sender into a fresh room rather than leaving everyone merged. Previously this method only ever added players,
-        // so a player who left was never removed and lingered as a phantom occupant - inflating the room's size and
-        // blocking future matches ("no free slots"). Splitting the sender out leaves the remaining players behind in
-        // the old room, so it cannot kick the wrong player.
-        bool someoneLeft = room.PlayerIds.Any(p => p.Username != null && !body.Players.Contains(p.Username));
-        if (someoneLeft)
+        // The room host constantly reports all players still in the room, this is also triggered when someone leaves.
+        // That means that if a player is not in the list anymore they simply left the room.
+        bool splitFromOthers = room.PlayerIds.Any(p => p.Id != null && p.Id != dataContext.User!.UserId && !body.Players.Contains(p.Username));
+        if (splitFromOthers)
+        {
             room = dataContext.Match.SplitUserIntoNewRoom(dataContext.User!, dataContext.Platform, dataContext.Game, natType, body.PassedNoJoinPoint);
+        }
+        // Players without an account (e.g. the game "Offline_Player" placeholder) can't leave by themselves, just drop them.
+        else if (room.PlayerIds.RemoveAll(p => p.Id == null && !body.Players.Contains(p.Username)) > 0)
+        {
+            dataContext.Match.RoomAccessor.UpdateRoom(room);
+        }
 
         foreach (string playerUsername in body.Players)
         {
             GameUser? player = dataContext.Database.GetUserByUsername(playerUsername);
-            
+
             if (player != null)
                 dataContext.Match.AddPlayerToRoom(player, room, dataContext.Platform, dataContext.Game);
             else
